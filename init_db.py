@@ -1,12 +1,16 @@
 import sqlite3
 
-def init_db(db_path='aegis.db'):
+def reset_db(db_path='aegis.db'):
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
 
-    # Create tickets table
+    # Drop existing tables
+    cursor.execute('DROP TABLE IF EXISTS tickets')
+    cursor.execute('DROP TABLE IF EXISTS on_call')
+
+    # Recreate tickets table (empty)
     cursor.execute('''
-    CREATE TABLE IF NOT EXISTS tickets (
+    CREATE TABLE tickets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         caller_name TEXT,
         department TEXT,
@@ -15,13 +19,15 @@ def init_db(db_path='aegis.db'):
         priority TEXT,
         summary TEXT,
         status TEXT DEFAULT 'Open',
+        assigned_to TEXT DEFAULT 'Unassigned',
+        resolution_notes TEXT DEFAULT '',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     ''')
 
-    # Create on_call staff table
+    # Recreate on_call staff table with default READY roster
     cursor.execute('''
-    CREATE TABLE IF NOT EXISTS on_call (
+    CREATE TABLE on_call (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         department TEXT UNIQUE,
         staff_name TEXT,
@@ -30,9 +36,8 @@ def init_db(db_path='aegis.db'):
     )
     ''')
 
-    # Insert default on-call staff
     cursor.executemany('''
-    INSERT OR REPLACE INTO on_call (department, staff_name, phone, status)
+    INSERT INTO on_call (department, staff_name, phone, status)
     VALUES (?, ?, ?, ?)
     ''', [
         ('Facilities', 'Sarah Jenkins', '+1 (555) 019-2834', 'READY'),
@@ -42,7 +47,7 @@ def init_db(db_path='aegis.db'):
 
     conn.commit()
     conn.close()
-    print("✅ aegis.db initialized successfully!")
+    print("✅ aegis.db reset to clean initial state!")
 
 if __name__ == "__main__":
-    init_db()
+    reset_db()

@@ -35,6 +35,21 @@ def dispatch_on_call_staff(department: str):
         return json.dumps({"dispatched": True, "staff_name": row[0], "phone": row[1]})
     return json.dumps({"dispatched": False, "error": "Department not found"})
 
+def update_ticket_status(ticket_id: int, status: str, assigned_to: str = "Unassigned", resolution_notes: str = ""):
+    conn = sqlite3.connect('aegis.db')
+    cursor = conn.cursor()
+    cursor.execute('''
+        UPDATE tickets
+        SET status = ?, assigned_to = ?, resolution_notes = ?
+        WHERE id = ?
+    ''', (status, assigned_to, resolution_notes, ticket_id))
+    rows = cursor.rowcount
+    conn.commit()
+    conn.close()
+    if rows > 0:
+        return json.dumps({"status": "success", "ticket_id": ticket_id, "new_status": status, "assigned_to": assigned_to})
+    return json.dumps({"status": "error", "message": f"Ticket #{ticket_id} not found"})
+
 TOOLS = [
     {
         "type": "function",
@@ -68,20 +83,38 @@ TOOLS = [
                 "required": ["department"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_ticket_status",
+            "description": "Updates the status, assigned technician, or resolution notes for an existing support ticket.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ticket_id": {"type": "integer", "description": "The numeric ID of the ticket to update"},
+                    "status": {"type": "string", "enum": ["Open", "In Progress", "Resolved", "Closed"]},
+                    "assigned_to": {"type": "string", "description": "Name of technician assigned"},
+                    "resolution_notes": {"type": "string", "description": "Notes detailing work done or resolution"}
+                },
+                "required": ["ticket_id", "status"]
+            }
+        }
     }
 ]
 
-SYSTEM_PROMPT = """You are Aegis, the Enterprise AI Support Coordinator for Acme Corp.
-Assist users with internal IT, Facilities, and Security issues.
-- Keep responses short, polite, and professional (1-2 sentences).
-- Always call `create_internal_ticket` when an issue or incident is reported.
-- For CRITICAL or High priority issues (water leaks, server room cooling failure, lockouts), also call `dispatch_on_call_staff`.
+SYSTEM_PROMPT = """You are Aegis, the Enterprise AI Support Coordinator and Tech Assistant for Acme Corp.
+Assist both Employees reporting issues and Support Technicians managing tickets.
+- Keep responses concise, professional, and clear.
+- For new incident reports: call `create_internal_ticket`. For High/CRITICAL issues, also call `dispatch_on_call_staff`.
+- For ticket updates requested by technicians: call `update_ticket_status`.
 """
 
-def chat_with_aegis(user_message: str, model_name=DEFAULT_MODEL):
+def chat_with_aegis(user_message: str, model_name=DEFAULT_MODEL, role_context="employee"):
+    role_prefix = "[Mode: Employee Support Request] " if role_context == "employee" else "[Mode: Support Tech Co-Pilot] "
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_message}
+        {"role": "user", "content": role_prefix + user_message}
     ]
     
     try:
@@ -120,12 +153,11 @@ def chat_with_aegis(user_message: str, model_name=DEFAULT_MODEL):
             except Exception:
                 args = {}
                 
-            if "caller_name" not in args:
-                args["caller_name"] = "Employee"
-            if "department" not in args:
-                args["department"] = "General"
-                
             if func_name == "create_internal_ticket":
+                if "caller_name" not in args:
+                    args["caller_name"] = "Employee"
+                if "department" not in args:
+                    args["department"] = "General"
                 result = create_internal_ticket(**args)
                 res_obj = json.loads(result)
                 tool_actions_taken.append(f"Ticket #{res_obj.get('ticket_id')} created ({res_obj.get('priority')} priority).")
@@ -136,6 +168,13 @@ def chat_with_aegis(user_message: str, model_name=DEFAULT_MODEL):
                     tool_actions_taken.append(f"Dispatched {res_obj.get('staff_name')} ({res_obj.get('phone')}).")
                 else:
                     tool_actions_taken.append(f"On-call dispatch alert triggered for {args.get('department')}.")
+            elif func_name == "update_ticket_status":
+                result = update_ticket_status(**args)
+                res_obj = json.loads(result)
+                if res_obj.get("status") == "success":
+                    tool_actions_taken.append(f"Ticket #{res_obj.get('ticket_id')} updated to '{res_obj.get('new_status')}' (Assigned: {res_obj.get('assigned_to')}).")
+                else:
+                    tool_actions_taken.append(f"Failed to update ticket: {res_obj.get('message')}")
             else:
                 result = json.dumps({"error": "Unknown tool"})
                 
@@ -158,6 +197,7 @@ def chat_with_aegis(user_message: str, model_name=DEFAULT_MODEL):
         return "Issue logged and actions processed in local database."
     else:
         return msg.content or "How can I assist you with your IT, Facilities, or Security issue?"
+
 
 if __name__ == "__main__":
     print("Testing Aegis Agent...")
