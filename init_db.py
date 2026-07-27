@@ -1,4 +1,5 @@
 import sqlite3
+from kb import populate_sample_kb, init_kb_table
 
 def reset_db(db_path='aegis.db'):
     conn = sqlite3.connect(db_path)
@@ -7,6 +8,7 @@ def reset_db(db_path='aegis.db'):
     # Drop existing tables
     cursor.execute('DROP TABLE IF EXISTS tickets')
     cursor.execute('DROP TABLE IF EXISTS on_call')
+    cursor.execute('DROP TABLE IF EXISTS knowledge_base')
 
     # Recreate tickets table (empty)
     cursor.execute('''
@@ -47,7 +49,9 @@ def reset_db(db_path='aegis.db'):
 
     conn.commit()
     conn.close()
-    print("✅ aegis.db reset to clean initial state!")
+
+    populate_sample_kb(db_path)
+    print("✅ aegis.db reset to clean initial state with Knowledge Base enabled!")
 
 if __name__ == "__main__":
     reset_db()
